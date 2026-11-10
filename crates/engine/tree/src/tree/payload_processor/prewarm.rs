@@ -28,9 +28,8 @@ use reth_metrics::Metrics;
 use reth_primitives_traits::{FastInstant as Instant, NodePrimitives};
 use reth_provider::{
     BlockExecutionOutput, BlockNumReader, ChangeSetReader, DatabaseProviderFactory,
-    DatabaseProviderROFactory, EvmStateProvider, EvmStateProviderBox, HistoryReader,
-    PruneCheckpointReader, StageCheckpointReader, StateProvider, StorageChangeSetReader,
-    StorageSettingsCache,
+    EvmStateProvider, EvmStateProviderBox, HistoryReader, PruneCheckpointReader,
+    StageCheckpointReader, StorageChangeSetReader, StorageSettingsCache,
 };
 use reth_revm::database::StateProviderDatabase;
 use reth_storage_overlay::OverlayStateProviderFactory;
@@ -435,11 +434,7 @@ where
             // spends blocking on the data.
             let caches = saved_cache.cache().clone();
             let state_provider_factory = ctx.provider.clone();
-            let build = Arc::new(move || {
-                state_provider_factory.database_provider_ro().map(|provider| {
-                    Box::new(provider.into_evm_state_provider()) as EvmStateProviderBox
-                })
-            });
+            let build = Arc::new(move || state_provider_factory.evm_state_provider());
 
             pool.begin_block(build, caches, ctx.env.txpool_snapshot.clone());
             let dispatch_start = Instant::now();
@@ -600,16 +595,7 @@ where
     /// Creates a per-thread EVM for prewarming.
     #[instrument(level = "debug", target = "engine::tree::payload_processor::prewarm", skip_all)]
     fn evm_for_ctx(&self) -> PrewarmEvmState<Evm> {
-        // The node's own state when it supplies it; see
-        // `OverlayStateProviderFactory::node_evm_state_provider`.
-        let from_node = self.provider.node_evm_state_provider();
-        let mut state_provider = match from_node
-            .map_or_else(
-                || self.provider.database_provider_ro().map(|p| {
-                    Box::new(p.into_evm_state_provider()) as EvmStateProviderBox
-                }),
-                |provider| provider,
-            ) {
+        let mut state_provider = match self.provider.evm_state_provider() {
             Ok(provider) => provider,
             Err(err) => {
                 trace!(
@@ -728,8 +714,8 @@ where
                 )
                 .entered();
 
-                let inner = match self.provider.database_provider_ro() {
-                    Ok(p) => p.into_evm_state_provider(),
+                let inner = match self.provider.evm_state_provider() {
+                    Ok(p) => p,
                     Err(err) => {
                         warn!(
                             target: "engine::tree::payload_processor::prewarm",
@@ -748,7 +734,7 @@ where
                                     .with_txpool_snapshot(self.env.txpool_snapshot.clone()),
                             )
                         }
-                        _ => Box::new(inner),
+                        _ => inner,
                     };
                 *provider = Some(boxed);
             }

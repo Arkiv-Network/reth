@@ -76,7 +76,8 @@ where
         + StorageChangeSetReader
         + StorageSettingsCache
         + 'static,
-    OverlayStateProviderFactory<P, N>: DatabaseProviderROFactory<Provider: StateProvider> + Send,
+    OverlayStateProviderFactory<P, N>:
+        DatabaseProviderROFactory<Provider: StateProvider + Send + 'static> + Send,
     Evm: ConfigureEvm<Primitives = N>,
 {
     pub(super) fn new(
@@ -188,7 +189,7 @@ where
             return BatchEnd::GoAgain
         }
 
-        let state_provider = match job.state_provider_factory.database_provider_ro() {
+        let state_provider = match job.state_provider_factory.evm_state_provider() {
             Ok(provider) => provider,
             Err(err) => {
                 trace!(
@@ -200,12 +201,9 @@ where
                 return BatchEnd::Rest
             }
         };
-        let mut state =
-            State::builder()
-                .with_database(self.cache.as_db_mut(StateProviderDatabase::new(
-                    state_provider.into_evm_state_provider(),
-                )))
-                .build();
+        let mut state = State::builder()
+            .with_database(self.cache.as_db_mut(StateProviderDatabase::new(state_provider)))
+            .build();
         // The environment is the head block's own, not a predicted next-block one, and execution
         // is out of context by design: transaction viability is the pool's business, so nonce,
         // balance and (one-block-stale) basefee checks must not gate which state gets warmed.
