@@ -329,8 +329,12 @@ mod tests {
     use parking_lot::{Mutex, RwLock};
     use reth_ethereum_primitives::{EthPrimitives, TransactionSigned};
     use reth_evm_ethereum::EthEvmConfig;
-    use reth_provider::test_utils::MockEthProvider;
+    use reth_provider::{
+        test_utils::{ExtendedAccount, MockEthProvider},
+        EvmStateProviderBox,
+    };
     use reth_stages_api::{StageCheckpoint, StageId};
+    use reth_storage_overlay::OverlayManager;
     use std::{
         collections::{HashMap, VecDeque},
         sync::atomic::{AtomicUsize, Ordering},
@@ -376,6 +380,12 @@ mod tests {
 
         /// Points the worker at `parent_hash`, as [`Handle::start`](super::super::Handle) does.
         fn start(&self, parent_hash: B256) {
+            self.start_with(parent_hash, OverlayManager::default());
+        }
+
+        /// Like [`Self::start`], but over `overlay_manager`, which may carry a node-supplied
+        /// EVM state source.
+        fn start_with(&self, parent_hash: B256, overlay_manager: OverlayManager) {
             let provider = MockEthProvider::default();
             provider.enable_database_provider();
             provider.add_header(parent_hash, Default::default());
@@ -384,7 +394,7 @@ mod tests {
                 evm_env: Default::default(),
                 state_provider_factory: OverlayStateProviderFactory::new(
                     provider,
-                    reth_storage_overlay::OverlayManager::default().overlay_builder(parent_hash),
+                    overlay_manager.overlay_builder(parent_hash),
                 ),
             };
             self.commands.send(Command::Start { parent_hash, job }).unwrap();
@@ -510,6 +520,31 @@ mod tests {
         let snapshot = harness.published_for(parent_hash);
         let (accounts, _, _) = snapshot.entry_counts();
         assert!(accounts >= 1, "speculative execution should cache account reads");
+    }
+
+    #[test]
+    fn warms_the_state_the_node_supplies() {
+        let harness = Harness::spawn();
+        let parent_hash = B256::repeat_byte(0x01);
+        let sender = Address::repeat_byte(0xAA);
+
+        // The database still answers with the genesis allocation, where the sender is unused;
+        // the node's own state has the sender at nonce 7.
+        let node_state = MockEthProvider::default();
+        node_state.add_account(sender, ExtendedAccount::new(7, U256::from(1_000_000)));
+        let overlay_manager = OverlayManager::default();
+        assert!(overlay_manager
+            .set_evm_state(Arc::new(move |_| {
+                Ok(Box::new(node_state.clone().into_evm_state_provider()) as EvmStateProviderBox)
+            }))
+            .is_ok());
+
+        harness.start_with(parent_hash, overlay_manager);
+        harness.pool.push(parent_hash, transfer(0xB0));
+
+        let snapshot = harness.published_for(parent_hash);
+        let account = snapshot.account(&sender).flatten();
+        assert_eq!(account.map(|account| account.nonce), Some(7));
     }
 
     #[test]
