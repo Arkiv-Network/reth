@@ -78,6 +78,23 @@ impl<F, N: NodePrimitives> OverlayStateProviderFactory<F, N> {
         Some(source(self.overlay_builder.parent_hash()))
     }
 
+    /// The state EVM execution should read: the node's own when it supplies it (see
+    /// [`Self::node_evm_state_provider`]), otherwise the database's.
+    ///
+    /// Every path that executes transactions or reads accounts for the EVM should build its
+    /// state here. A path that reads the database directly sees the genesis allocation on a node
+    /// that supplies its own state, and anything it caches is then served to block validation
+    /// ahead of the node's source.
+    pub fn evm_state_provider(&self) -> ProviderResult<EvmStateProviderBox>
+    where
+        Self: DatabaseProviderROFactory<Provider: StateProvider + Send + 'static>,
+    {
+        match self.node_evm_state_provider() {
+            Some(provider) => provider,
+            None => Ok(Box::new(self.database_provider_ro()?.into_evm_state_provider())),
+        }
+    }
+
     /// Create a new overlay state provider factory.
     pub fn new(factory: F, overlay_builder: OverlayBuilder<N>) -> Self {
         Self {

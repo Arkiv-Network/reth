@@ -47,7 +47,8 @@ where
         + StorageChangeSetReader
         + StorageSettingsCache
         + 'static,
-    OverlayStateProviderFactory<P, N>: DatabaseProviderROFactory<Provider: StateProvider> + Send,
+    OverlayStateProviderFactory<P, N>:
+        DatabaseProviderROFactory<Provider: StateProvider + Send + 'static> + Send,
     Evm: ConfigureEvm<Primitives = N> + 'static,
 {
     /// Spawns the long-lived worker, which owns its mutable read cache and starts a fresh one for
