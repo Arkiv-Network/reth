@@ -645,6 +645,7 @@ pub trait Call:
         R: Send + 'static,
     {
         self.spawn_blocking_io_with_state(at.into(), move |this, state| {
+            state.ensure_rpc_execution_allowed().map_err(Self::Error::from_eth_err)?;
             let db = State::builder()
                 .with_database(StateProviderDatabase::new(state.into_evm_state_provider()))
                 .build();

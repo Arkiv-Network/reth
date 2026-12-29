@@ -91,6 +91,14 @@ pub trait StateProvider:
         self.basic_account(addr)?.map_or_else(|| Ok(None), |acc| Ok(Some(acc.nonce)))
     }
 
+    /// Checks whether RPC calls and gas estimation may execute against this state.
+    ///
+    /// Providers that support reads at a state they cannot execute against can return an
+    /// error here. By default, all states allow RPC execution.
+    fn ensure_rpc_execution_allowed(&self) -> ProviderResult<()> {
+        Ok(())
+    }
+
     /// Wraps this provider for EVM execution without allocating or cloning it.
     ///
     /// Call this on a reference to borrow the provider, or on a box to retain ownership.

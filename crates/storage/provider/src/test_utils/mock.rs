@@ -82,6 +82,8 @@ pub struct MockEthProvider<T: NodePrimitives = EthPrimitives, ChainSpec = reth_c
     pub bal_store: BalStoreHandle,
     /// Whether database provider creation succeeds.
     database_provider_available: Arc<AtomicBool>,
+    /// Whether this state is only available for reads through RPC.
+    rpc_execution_disabled: bool,
     /// Whether snap state reads should fail for handler error-path tests.
     snap_state_reads_fail: Arc<AtomicBool>,
     /// Whether a snap state range view is available.
@@ -136,6 +138,7 @@ where
             pending_block_num_hash: self.pending_block_num_hash.clone(),
             bal_store: self.bal_store.clone(),
             database_provider_available: self.database_provider_available.clone(),
+            rpc_execution_disabled: self.rpc_execution_disabled,
             snap_state_reads_fail: self.snap_state_reads_fail.clone(),
             snap_state_range_available: self.snap_state_range_available.clone(),
             snap_state_range_resolutions: self.snap_state_range_resolutions.clone(),
@@ -166,6 +169,7 @@ impl<T: NodePrimitives> MockEthProvider<T, reth_chainspec::ChainSpec> {
             pending_block_num_hash: Default::default(),
             bal_store: Default::default(),
             database_provider_available: Default::default(),
+            rpc_execution_disabled: false,
             snap_state_reads_fail: Default::default(),
             snap_state_range_available: Default::default(),
             snap_state_range_resolutions: Default::default(),
@@ -343,6 +347,7 @@ impl<T: NodePrimitives, ChainSpec> MockEthProvider<T, ChainSpec> {
             pending_block_num_hash: self.pending_block_num_hash,
             bal_store: self.bal_store,
             database_provider_available: self.database_provider_available,
+            rpc_execution_disabled: self.rpc_execution_disabled,
             snap_state_reads_fail: self.snap_state_reads_fail,
             snap_state_range_available: self.snap_state_range_available,
             snap_state_range_resolutions: self.snap_state_range_resolutions,
@@ -369,6 +374,12 @@ impl<T: NodePrimitives, ChainSpec> MockEthProvider<T, ChainSpec> {
         let genesis_header = self.chain_spec.genesis_header().clone();
         let genesis_block = T::Block::new(genesis_header, Default::default());
         self.add_block(genesis_hash, genesis_block);
+        self
+    }
+
+    /// Rejects RPC execution while keeping state reads available.
+    pub const fn with_rpc_execution_disabled(mut self) -> Self {
+        self.rpc_execution_disabled = true;
         self
     }
 }
@@ -1189,6 +1200,14 @@ where
     ) -> ProviderResult<Option<StorageValue>> {
         let lock = self.accounts.lock();
         Ok(lock.get(&account).and_then(|account| account.storage.get(&storage_key)).copied())
+    }
+
+    fn ensure_rpc_execution_allowed(&self) -> ProviderResult<()> {
+        if self.rpc_execution_disabled {
+            Err(ProviderError::UnsupportedProvider)
+        } else {
+            Ok(())
+        }
     }
 }
 
