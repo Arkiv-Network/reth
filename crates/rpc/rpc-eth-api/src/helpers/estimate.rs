@@ -314,6 +314,7 @@ pub trait EstimateCall: Call {
             let (evm_env, at) = self.evm_env_at(at).await?;
 
             self.spawn_blocking_io_with_state(at, move |this, state| {
+                state.ensure_rpc_execution_allowed().map_err(Self::Error::from_eth_err)?;
                 EstimateCall::estimate_gas_with(
                     &this,
                     evm_env,

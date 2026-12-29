@@ -548,6 +548,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::{eth::helpers::types::EthRpcConverter, EthApi, EthApiBuilder};
     use alloy_consensus::{Block, BlockBody, Header};
     use alloy_eips::{BlockId, BlockNumberOrTag};
@@ -562,6 +563,7 @@ mod tests {
     use rand::Rng;
     use reth_chain_state::CanonStateSubscriptions;
     use reth_chainspec::{ChainSpec, ChainSpecBuilder, ChainSpecProvider, EthChainSpec};
+    use reth_errors::{ProviderError, RethError};
     use reth_ethereum_primitives::TransactionSigned;
     use reth_evm_ethereum::EthEvmConfig;
     use reth_network_api::noop::NoopNetwork;
@@ -570,7 +572,7 @@ mod tests {
         PruneCheckpointReader, StageCheckpointReader,
     };
     use reth_rpc_eth_api::{
-        helpers::{EthBlocks, EthCall},
+        helpers::{Call, EthBlocks, EthCall, EthState},
         node::RpcNodeCoreAdapter,
         EthApiServer,
     };
@@ -1234,6 +1236,51 @@ mod tests {
                     .unwrap()
                     .unwrap();
             assert_eq!(block.header.size, Some(U256::from(block_size)));
+        }
+    }
+
+    #[tokio::test]
+    async fn rpc_execution_is_allowed_by_default() {
+        let api = build_test_eth_api(NoopProvider::default());
+        api.spawn_with_state_at_block(BlockId::latest(), |_, _| Ok(())).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rpc_execution_rejection_preserves_state_reads() {
+        let provider =
+            MockEthProvider::default().with_genesis_block().with_rpc_execution_disabled();
+        let address = Address::repeat_byte(0xaa);
+        provider.add_account(address, ExtendedAccount::new(7, U256::from(42)));
+        let at = BlockId::hash(provider.chain_spec().genesis_hash());
+        let api = build_test_eth_api(provider);
+
+        assert_eq!(EthState::balance(&api, address, Some(at)).await.unwrap(), U256::from(42));
+        assert_eq!(
+            EthState::transaction_count(&api, address, Some(at)).await.unwrap(),
+            U256::from(7)
+        );
+
+        let execution_err = api
+            .spawn_with_state_at_block(at, |_, _| -> Result<(), EthApiError> {
+                panic!("execution must not start on a rejected state")
+            })
+            .await
+            .unwrap_err();
+
+        let request = TransactionRequest::default().with_to(address);
+        let call_err = EthCall::call(&api, request.clone(), Some(at), EvmOverrides::default())
+            .await
+            .unwrap_err();
+        let estimate_err =
+            EthCall::estimate_gas_at(&api, request, at, EvmOverrides::default()).await.unwrap_err();
+        for err in [execution_err, call_err, estimate_err] {
+            assert!(
+                matches!(
+                    err,
+                    EthApiError::Internal(RethError::Provider(ProviderError::UnsupportedProvider))
+                ),
+                "{err}"
+            );
         }
     }
 }
